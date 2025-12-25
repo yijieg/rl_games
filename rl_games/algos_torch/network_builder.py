@@ -5,10 +5,9 @@ import torch
 import torch.nn as nn
 
 from rl_games.algos_torch.d2rl import D2RLNet
-from rl_games.algos_torch.sac_helper import SquashedNormal
-from rl_games.common.layers.recurrent import GRUWithDones, LSTMWithDones
-from rl_games.common.layers.value import TwoHotEncodedValue, DefaultValue
-from rl_games.algos_torch.spatial_softmax import SpatialSoftArgmax
+from rl_games.algos_torch.sac_helper import  SquashedNormal
+from rl_games.common.layers.recurrent import  GRUWithDones, LSTMWithDones
+from rl_games.common.layers.value import  TwoHotEncodedValue, DefaultValue
 
 
 def _create_initializer(func, **kwargs):
@@ -65,9 +64,6 @@ class NetworkBuilder:
             return False
 
         def get_default_rnn_state(self):
-            return None
-
-        def get_aux_loss(self):
             return None
 
         def _calc_input_size(self, input_shape,cnn_layers=None):
@@ -134,17 +130,12 @@ class NetworkBuilder:
 
             if ctype == 'conv2d':
                 return self._build_cnn2d(**kwargs)
-            if ctype == 'conv2d_spatial_softargmax':
-                return self._build_cnn2d(add_spatial_softmax=True, **kwargs)
-            if ctype == 'conv2d_flatten':
-                return self._build_cnn2d(add_flatten=True, **kwargs)
             if ctype == 'coord_conv2d':
                 return self._build_cnn2d(conv_func=torch_ext.CoordConv2d, **kwargs)
             if ctype == 'conv1d':
                 return self._build_cnn1d(**kwargs)
 
-        def _build_cnn2d(self, input_shape, convs, activation, conv_func=torch.nn.Conv2d, norm_func_name=None,
-                         add_spatial_softmax=False, add_flatten=False):
+        def _build_cnn2d(self, input_shape, convs, activation, conv_func=torch.nn.Conv2d, norm_func_name=None):
             in_channels = input_shape[0]
             layers = []
             for conv in convs:
@@ -159,11 +150,7 @@ class NetworkBuilder:
                 if norm_func_name == 'layer_norm':
                     layers.append(torch_ext.LayerNorm2d(in_channels))
                 elif norm_func_name == 'batch_norm':
-                    layers.append(torch.nn.BatchNorm2d(in_channels))
-            if add_spatial_softmax:
-                layers.append(SpatialSoftArgmax(normalize=True))
-            if add_flatten:
-                layers.append(torch.nn.Flatten())
+                    layers.append(torch.nn.BatchNorm2d(in_channels))  
             return nn.Sequential(*layers)
 
         def _build_cnn1d(self, input_shape, convs, activation, norm_func_name=None):
@@ -192,6 +179,7 @@ class NetworkBuilder:
             raise ValueError('value type is not "default", "legacy" or "two_hot_encoded"')
 
 
+
 class A2CBuilder(NetworkBuilder):
     def __init__(self, **kwargs):
         NetworkBuilder.__init__(self)
@@ -212,45 +200,39 @@ class A2CBuilder(NetworkBuilder):
             self.critic_cnn = nn.Sequential()
             self.actor_mlp = nn.Sequential()
             self.critic_mlp = nn.Sequential()
-
+            
             if self.has_cnn:
                 if self.permute_input:
                     input_shape = torch_ext.shape_whc_to_cwh(input_shape)
                 cnn_args = {
-                    'ctype': self.cnn['type'],
-                    'input_shape': input_shape,
-                    'convs': self.cnn['convs'],
-                    'activation': self.cnn['activation'],
-                    'norm_func_name': self.normalization,
+                    'ctype' : self.cnn['type'], 
+                    'input_shape' : input_shape, 
+                    'convs' :self.cnn['convs'], 
+                    'activation' : self.cnn['activation'], 
+                    'norm_func_name' : self.normalization,
                 }
                 self.actor_cnn = self._build_conv(**cnn_args)
 
                 if self.separate:
-                    self.critic_cnn = self._build_conv(**cnn_args)
+                    self.critic_cnn = self._build_conv( **cnn_args)
 
-            cnn_output_size = self._calc_input_size(input_shape, self.actor_cnn)
+            mlp_input_shape = self._calc_input_size(input_shape, self.actor_cnn)
 
-            mlp_input_size = cnn_output_size
+            in_mlp_shape = mlp_input_shape
             if len(self.units) == 0:
-                out_size = cnn_output_size
+                out_size = mlp_input_shape
             else:
                 out_size = self.units[-1]
 
             if self.has_rnn:
                 if not self.is_rnn_before_mlp:
                     rnn_in_size = out_size
-                    if self.rnn_concat_input:
-                        rnn_in_size += cnn_output_size
-
                     out_size = self.rnn_units
-                    if self.rnn_concat_output:
-                        out_size += cnn_output_size
+                    if self.rnn_concat_input:
+                        rnn_in_size += in_mlp_shape
                 else:
-                    rnn_in_size = cnn_output_size
-
-                    mlp_input_size = self.rnn_units
-                    if self.rnn_concat_output:
-                        mlp_input_size += cnn_output_size
+                    rnn_in_size =  in_mlp_shape
+                    in_mlp_shape = self.rnn_units
 
                 if self.separate:
                     self.a_rnn = self._build_rnn(self.rnn_name, rnn_in_size, self.rnn_units, self.rnn_layers)
@@ -264,13 +246,13 @@ class A2CBuilder(NetworkBuilder):
                         self.layer_norm = torch.nn.LayerNorm(self.rnn_units)
 
             mlp_args = {
-                'input_size': mlp_input_size,
-                'units': self.units,
-                'activation': self.activation,
-                'norm_func_name': self.normalization,
-                'dense_func': torch.nn.Linear,
-                'd2rl': self.is_d2rl,
-                'norm_only_first_layer': self.norm_only_first_layer
+                'input_size' : in_mlp_shape, 
+                'units' : self.units, 
+                'activation' : self.activation, 
+                'norm_func_name' : self.normalization,
+                'dense_func' : torch.nn.Linear,
+                'd2rl' : self.is_d2rl,
+                'norm_only_first_layer' : self.norm_only_first_layer
             }
             self.actor_mlp = self._build_mlp(**mlp_args)
             if self.separate:
@@ -310,14 +292,14 @@ class A2CBuilder(NetworkBuilder):
                 if isinstance(m, nn.Linear):
                     mlp_init(m.weight)
                     if getattr(m, "bias", None) is not None:
-                        torch.nn.init.zeros_(m.bias)
+                        torch.nn.init.zeros_(m.bias)    
 
             if self.is_continuous:
                 mu_init(self.mu.weight)
                 if self.fixed_sigma:
                     sigma_init(self.sigma)
                 else:
-                    sigma_init(self.sigma.weight)
+                    sigma_init(self.sigma.weight)  
 
         def forward(self, obs_dict):
             obs = obs_dict['obs']
@@ -338,43 +320,43 @@ class A2CBuilder(NetworkBuilder):
                 a_out = a_out.contiguous().view(a_out.size(0), -1)
 
                 c_out = self.critic_cnn(c_out)
-                c_out = c_out.contiguous().view(c_out.size(0), -1)
+                c_out = c_out.contiguous().view(c_out.size(0), -1)                    
 
                 if self.has_rnn:
                     seq_length = obs_dict.get('seq_length', 1)
 
-                    a_cnn_out = a_out
-                    c_cnn_out = c_out
                     if not self.is_rnn_before_mlp:
-                        a_out = self.actor_mlp(a_cnn_out)
-                        c_out = self.critic_mlp(c_cnn_out)
+                        a_out_in = a_out
+                        c_out_in = c_out
+                        a_out = self.actor_mlp(a_out_in)
+                        c_out = self.critic_mlp(c_out_in)
 
                         if self.rnn_concat_input:
-                            a_out = torch.cat([a_out, a_cnn_out], dim=1)
-                            c_out = torch.cat([c_out, c_cnn_out], dim=1)
+                            a_out = torch.cat([a_out, a_out_in], dim=1)
+                            c_out = torch.cat([c_out, c_out_in], dim=1)
 
                     batch_size = a_out.size()[0]
                     num_seqs = batch_size // seq_length
                     a_out = a_out.reshape(num_seqs, seq_length, -1)
                     c_out = c_out.reshape(num_seqs, seq_length, -1)
 
-                    a_out = a_out.transpose(0, 1)
-                    c_out = c_out.transpose(0, 1)
+                    a_out = a_out.transpose(0,1)
+                    c_out = c_out.transpose(0,1)
                     if dones is not None:
                         dones = dones.reshape(num_seqs, seq_length, -1)
-                        dones = dones.transpose(0, 1)
+                        dones = dones.transpose(0,1)
 
                     if len(states) == 2:
                         a_states = states[0]
                         c_states = states[1]
                     else:
                         a_states = states[:2]
-                        c_states = states[2:]
+                        c_states = states[2:]                        
                     a_out, a_states = self.a_rnn(a_out, a_states, dones, bptt_len)
                     c_out, c_states = self.c_rnn(c_out, c_states, dones, bptt_len)
 
-                    a_out = a_out.transpose(0, 1)
-                    c_out = c_out.transpose(0, 1)
+                    a_out = a_out.transpose(0,1)
+                    c_out = c_out.transpose(0,1)
                     a_out = a_out.contiguous().reshape(a_out.size()[0] * a_out.size()[1], -1)
                     c_out = c_out.contiguous().reshape(c_out.size()[0] * c_out.size()[1], -1)
 
@@ -387,17 +369,13 @@ class A2CBuilder(NetworkBuilder):
                         c_states = (c_states,)
                     states = a_states + c_states
 
-                    if self.rnn_concat_output:
-                        a_out = torch.cat([a_out, a_cnn_out], dim=1)
-                        c_out = torch.cat([c_out, c_cnn_out], dim=1)
-
                     if self.is_rnn_before_mlp:
                         a_out = self.actor_mlp(a_out)
                         c_out = self.critic_mlp(c_out)
                 else:
                     a_out = self.actor_mlp(a_out)
                     c_out = self.critic_mlp(c_out)
-
+                            
                 value = self.value_act(self.value(c_out))
 
                 if self.is_discrete:
@@ -419,16 +397,17 @@ class A2CBuilder(NetworkBuilder):
             else:
                 out = obs
                 out = self.actor_cnn(out)
-                out = out.flatten(1)
+                out = out.flatten(1)                
 
                 if self.has_rnn:
                     seq_length = obs_dict.get('seq_length', 1)
 
-                    cnn_out = out
+                    out_in = out
                     if not self.is_rnn_before_mlp:
+                        out_in = out
                         out = self.actor_mlp(out)
                         if self.rnn_concat_input:
-                            out = torch.cat([out, cnn_out], dim=1)
+                            out = torch.cat([out, out_in], dim=1)
 
                     batch_size = out.size()[0]
                     num_seqs = batch_size // seq_length
@@ -447,8 +426,6 @@ class A2CBuilder(NetworkBuilder):
 
                     if self.rnn_ln:
                         out = self.layer_norm(out)
-                    if self.rnn_concat_output:
-                        out = torch.cat([out, cnn_out], dim=1)
                     if self.is_rnn_before_mlp:
                         out = self.actor_mlp(out)
                     if type(states) is not tuple:
@@ -473,7 +450,7 @@ class A2CBuilder(NetworkBuilder):
                     else:
                         sigma = self.sigma_act(self.sigma(out))
                     return mu, mu*0 + sigma, value, states
-
+                    
         def is_separate_critic(self):
             return self.separate
 
@@ -484,26 +461,25 @@ class A2CBuilder(NetworkBuilder):
             if not self.has_rnn:
                 return None
             num_layers = self.rnn_layers
-
             if self.rnn_name == 'identity':
                 rnn_units = 1
             else:
                 rnn_units = self.rnn_units
             if self.rnn_name == 'lstm':
                 if self.separate:
-                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)),
+                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)), 
                             torch.zeros((num_layers, self.num_seqs, rnn_units)),
-                            torch.zeros((num_layers, self.num_seqs, rnn_units)),
+                            torch.zeros((num_layers, self.num_seqs, rnn_units)), 
                             torch.zeros((num_layers, self.num_seqs, rnn_units)))
                 else:
-                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)),
+                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)), 
                             torch.zeros((num_layers, self.num_seqs, rnn_units)))
             else:
                 if self.separate:
-                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)),
+                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)), 
                             torch.zeros((num_layers, self.num_seqs, rnn_units)))
                 else:
-                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)),)
+                    return (torch.zeros((num_layers, self.num_seqs, rnn_units)),)                
 
         def load(self, params):
             self.separate = params.get('separate', False)
@@ -520,9 +496,9 @@ class A2CBuilder(NetworkBuilder):
             self.joint_obs_actions_config = params.get('joint_obs_actions', None)
 
             if self.has_space:
-                self.is_multi_discrete = 'multi_discrete' in params['space']
+                self.is_multi_discrete = 'multi_discrete'in params['space']
                 self.is_discrete = 'discrete' in params['space']
-                self.is_continuous = 'continuous' in params['space']
+                self.is_continuous = 'continuous'in params['space']
                 if self.is_continuous:
                     self.space_config = params['space']['continuous']
                     self.fixed_sigma = self.space_config['fixed_sigma']
@@ -542,7 +518,6 @@ class A2CBuilder(NetworkBuilder):
                 self.rnn_ln = params['rnn'].get('layer_norm', False)
                 self.is_rnn_before_mlp = params['rnn'].get('before_mlp', False)
                 self.rnn_concat_input = params['rnn'].get('concat_input', False)
-                self.rnn_concat_output = params['rnn'].get('concat_output', False)
 
             if 'cnn' in params:
                 self.has_cnn = True
@@ -554,7 +529,6 @@ class A2CBuilder(NetworkBuilder):
     def build(self, name, **kwargs):
         net = A2CBuilder.Network(self.params, **kwargs)
         return net
-
 
 class Conv2dAuto(nn.Conv2d):
     def __init__(self, *args, **kwargs):
@@ -624,7 +598,6 @@ class ImpalaSequential(nn.Module):
         x = self.res_block2(x)
         return x
 
-
 class A2CResnetBuilder(NetworkBuilder):
     def __init__(self, **kwargs):
         NetworkBuilder.__init__(self)
@@ -647,11 +620,12 @@ class A2CResnetBuilder(NetworkBuilder):
                 input_shape = torch_ext.shape_whc_to_cwh(input_shape)
 
             self.cnn = self._build_impala(input_shape, self.conv_depths)
-            cnn_output_size = self._calc_input_size(input_shape, self.cnn)
+            mlp_input_shape = self._calc_input_size(input_shape, self.cnn)
 
-            mlp_input_size = cnn_output_size
+            in_mlp_shape = mlp_input_shape
+
             if len(self.units) == 0:
-                out_size = cnn_output_size
+                out_size = mlp_input_shape
             else:
                 out_size = self.units[-1]
 
@@ -660,23 +634,21 @@ class A2CResnetBuilder(NetworkBuilder):
                     rnn_in_size =  out_size
                     out_size = self.rnn_units
                 else:
-                    rnn_in_size =  mlp_input_size
-                    mlp_input_size = self.rnn_units
-
+                    rnn_in_size =  in_mlp_shape
+                    in_mlp_shape = self.rnn_units
                 if self.require_rewards:
                     rnn_in_size += 1
                 if self.require_last_actions:
                     rnn_in_size += actions_num
-
                 self.rnn = self._build_rnn(self.rnn_name, rnn_in_size, self.rnn_units, self.rnn_layers)
                 #self.layer_norm = torch.nn.LayerNorm(self.rnn_units)
 
             mlp_args = {
-                'input_size': mlp_input_size,
-                'units':self.units,
-                'activation': self.activation,
-                'norm_func_name': self.normalization,
-                'dense_func': torch.nn.Linear
+                'input_size' : in_mlp_shape, 
+                'units' :self.units, 
+                'activation' : self.activation, 
+                'norm_func_name' : self.normalization,
+                'dense_func' : torch.nn.Linear
             }
 
             self.mlp = self._build_mlp(**mlp_args)
@@ -742,6 +714,7 @@ class A2CResnetBuilder(NetworkBuilder):
             out = self.flatten_act(out)
 
             if self.has_rnn:
+                #seq_length = obs_dict['seq_length']
                 seq_length = obs_dict.get('seq_length', 1)
 
                 out_in = out
@@ -800,7 +773,7 @@ class A2CResnetBuilder(NetworkBuilder):
             self.initializer = params['mlp']['initializer']
             self.is_discrete = 'discrete' in params['space']
             self.is_continuous = 'continuous' in params['space']
-            self.is_multi_discrete = 'multi_discrete' in params['space']
+            self.is_multi_discrete = 'multi_discrete'in params['space']
             self.value_activation = params.get('value_activation', 'None')
             self.normalization = params.get('normalization', None)
 
@@ -843,10 +816,10 @@ class A2CResnetBuilder(NetworkBuilder):
         def get_default_rnn_state(self):
             num_layers = self.rnn_layers
             if self.rnn_name == 'lstm':
-                return (torch.zeros((num_layers, self.num_seqs, self.rnn_units)),
+                return (torch.zeros((num_layers, self.num_seqs, self.rnn_units)), 
                             torch.zeros((num_layers, self.num_seqs, self.rnn_units)))
             else:
-                return (torch.zeros((num_layers, self.num_seqs, self.rnn_units)),)
+                return (torch.zeros((num_layers, self.num_seqs, self.rnn_units)))                
 
     def build(self, name, **kwargs):
         net = A2CResnetBuilder.Network(self.params, **kwargs)
@@ -926,6 +899,8 @@ class SACBuilder(NetworkBuilder):
             NetworkBuilder.BaseNetwork.__init__(self)
             self.load(params)
 
+            mlp_input_shape = input_shape
+
             actor_mlp_args = {
                 'input_size' : obs_dim, 
                 'units' : self.units, 
@@ -953,7 +928,7 @@ class SACBuilder(NetworkBuilder):
                 self.critic = self._build_critic(1, **critic_mlp_args)
                 print("Building Critic Target")
                 self.critic_target = self._build_critic(1, **critic_mlp_args)
-                self.critic_target.load_state_dict(self.critic.state_dict())
+                self.critic_target.load_state_dict(self.critic.state_dict())  
 
             mlp_init = self.init_factory.create(**self.initializer)
             for m in self.modules():
@@ -977,7 +952,7 @@ class SACBuilder(NetworkBuilder):
             obs = obs_dict['obs']
             mu, sigma = self.actor(obs)
             return mu, sigma
-
+ 
         def is_separate_critic(self):
             return self.separate
 
@@ -998,7 +973,7 @@ class SACBuilder(NetworkBuilder):
 
             if self.has_space:
                 self.is_discrete = 'discrete' in params['space']
-                self.is_continuous = 'continuous' in params['space']
+                self.is_continuous = 'continuous'in params['space']
                 if self.is_continuous:
                     self.space_config = params['space']['continuous']
                 elif self.is_discrete:
@@ -1006,3 +981,4 @@ class SACBuilder(NetworkBuilder):
             else:
                 self.is_discrete = False
                 self.is_continuous = False
+
